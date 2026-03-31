@@ -1,0 +1,27 @@
+{
+  "name": "task-tests",
+  "version": "1.0.0",
+  "description": "tests repo",
+  "main": "index.js",
+  "scripts": {
+    "test": "npx playwright test",
+    "test:headed": "npx playwright test --headed",
+    "test:ui": "npx playwright test --ui",
+    "report": "npx playwright show-report"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dasi-utm/task-tests.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/dasi-utm/task-tests/issues"
+  },
+  "homepage": "https://github.com/dasi-utm/task-tests#readme",
+  "devDependencies": {
+    "@playwright/test": "^1.58.2",
+    "typescript": "^6.0.2"
+  }
+}

@@ -1,0 +1,122 @@
+name: E2E Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  BASE_URL: http://localhost:3000
+  API_URL: http://localhost:3001/api/v1
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout task-tests
+        uses: actions/checkout@v4
+
+      - name: Checkout task-api
+        uses: actions/checkout@v4
+        with:
+          repository: dasi-utm/task-api
+          path: task-api
+
+      - name: Checkout task-processing
+        uses: actions/checkout@v4
+        with:
+          repository: dasi-utm/task-processing
+          path: task-processing
+
+      - name: Checkout task-ui
+        uses: actions/checkout@v4
+        with:
+          repository: dasi-utm/task-ui
+          path: task-ui
+
+      - name: Create Docker network
+        run: docker network create taskflow-net
+
+      - name: Start task-api (API + Postgres + RabbitMQ)
+        working-directory: task-api
+        run: docker compose -f deployment/containers/docker-compose.dev.yml up -d --build
+
+      - name: Wait for Postgres and RabbitMQ to be healthy
+        run: |
+          echo "Waiting for Postgres..."
+          timeout 60 bash -c 'until docker inspect --format="{{.State.Health.Status}}" containers-postgres-1 2>/dev/null | grep -q healthy; do sleep 2; done'
+          echo "Waiting for RabbitMQ..."
+          timeout 60 bash -c 'until docker inspect --format="{{.State.Health.Status}}" containers-rabbitmq-1 2>/dev/null | grep -q healthy; do sleep 2; done'
+
+      - name: Wait for API to be ready
+        run: |
+          echo "Waiting for API..."
+          timeout 60 bash -c 'until curl -sf http://localhost:3001/swagger/index.html > /dev/null 2>&1; do sleep 2; done'
+          echo "API is ready"
+
+      - name: Start task-processing
+        working-directory: task-processing
+        run: docker compose -f deployment/containers/docker-compose.dev.yml up -d --build
+
+      - name: Start task-ui
+        working-directory: task-ui
+        run: docker compose -f deployment/containers/docker-compose.dev.yml up -d --build
+
+      - name: Wait for UI to be ready
+        run: |
+          echo "Waiting for UI..."
+          timeout 60 bash -c 'until curl -sf http://localhost:3000 > /dev/null 2>&1; do sleep 2; done'
+          echo "UI is ready"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Run E2E tests
+        run: npx playwright test
+
+      - name: Upload test report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 14
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results
+          path: test-results/
+          retention-days: 7
+
+      - name: Show container logs on failure
+        if: failure()
+        run: |
+          echo "=== API logs ==="
+          docker logs containers-api-1 --tail 50 2>&1 || true
+          echo "=== Processing logs ==="
+          docker logs containers-task-processing-1 --tail 50 2>&1 || true
+          echo "=== UI logs ==="
+          docker logs containers-task-ui-1 --tail 50 2>&1 || true
+
+      - name: Cleanup
+        if: always()
+        run: |
+          cd task-ui && docker compose -f deployment/containers/docker-compose.dev.yml down || true
+          cd ../task-processing && docker compose -f deployment/containers/docker-compose.dev.yml down || true
+          cd ../task-api && docker compose -f deployment/containers/docker-compose.dev.yml down -v || true
+          docker network rm taskflow-net || true
